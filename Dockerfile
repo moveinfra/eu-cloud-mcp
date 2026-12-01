@@ -1,5 +1,5 @@
 # Hosted MCP endpoint (see http.js). Build: docker build -t eu-cloud-mcp .   Run: docker run -p 127.0.0.1:8090:8090 eu-cloud-mcp
-FROM node:22-alpine
+FROM node:25-alpine
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
