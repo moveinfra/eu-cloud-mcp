@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { load } from '../lib/data.js';
 import { findAlternative, comparePrices, exitFees, egressCost, scanTerraform } from '../lib/tools.js';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -48,6 +48,20 @@ test('scan_terraform_lock_in scores a small project', async () => {
   assert.match(out, /DynamoDB/);
 });
 
+test('a dangling symlink does not stop the scan', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tf-'));
+  writeFileSync(join(dir, 'main.tf'), 'resource "aws_s3_bucket" "a" {\n}\n');
+  symlinkSync(join(dir, 'missing'), join(dir, 'broken'));
+  assert.match(scanTerraform(await load('rules'), dir), /EU portability score/);
+});
+
+test('data_gb is converted when the provider bills in GiB', () => {
+  const provider = (unit) => ({ name: 'X', egress: { unit, currency: 'EUR', source: 's', freeGBPerMonth: 0, tiers: [{ fromGB: 0, toGB: null, perGB: 0.1 }] }, exitProgram: { summary: '' } });
+  const exit = { providers: { gb: provider('GB'), gib: provider('GiB') } };
+  assert.match(exitFees(exit, 'gb', 10000), /egress: €1000\./);
+  assert.match(exitFees(exit, 'gib', 10000), /egress: €931\./);
+});
+
 test('hosted server: text scan only, no path tool, over HTTP', async () => {
   const { scanTerraformText } = await import('../lib/tools.js');
   const out = scanTerraformText(await load('rules'), 'resource "aws_dynamodb_table" "t" {\n}\nresource "aws_s3_bucket" "b" {\n}\n');
@@ -78,6 +92,8 @@ test('hosted server: text scan only, no path tool, over HTTP', async () => {
     const good = await call('tools/call', { name: 'estimate_cloud_exit_fees', arguments: { provider: 'aws', data_gb: 1000 } });
     assert.match(good.result.content[0].text, /€|EUR|\$/);
     assert.equal((await fetch(`http://127.0.0.1:${port}/mcp`)).status, 405);
+    const big = await fetch(`http://127.0.0.1:${port}/mcp`, { method: 'POST', body: 'a'.repeat(600 * 1024) });
+    assert.equal(big.status, 413);
   } finally {
     child.kill();
   }

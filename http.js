@@ -30,7 +30,7 @@ function readBody(req) {
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY) { reject(new Error('too large')); req.destroy(); } else chunks.push(c);
+      if (size > MAX_BODY) { reject(new Error('too large')); req.removeAllListeners('data'); req.resume(); } else chunks.push(c);
     });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
@@ -58,6 +58,11 @@ const http = httpServer(async (req, res) => {
   try {
     body = JSON.parse(await readBody(req));
   } catch (err) {
+    if (err.message === 'too large') {
+      // Answer first, then close: destroying the socket here would lose the 413.
+      res.setHeader('connection', 'close');
+      res.once('finish', () => setTimeout(() => req.destroy(), 1000).unref());
+    }
     return rpcError(res, err.message === 'too large' ? 413 : 400, err.message === 'too large' ? 'Request too large.' : 'Invalid JSON.');
   }
   const server = createServer({ hosted: true });
